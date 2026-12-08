@@ -114,6 +114,9 @@
       },
       "last_session_energy": {
         "name": "Last session energy"
+      },
+      "readings_unchanged": {
+        "name": "Readings unchanged for"
       }
     },
     "number": {

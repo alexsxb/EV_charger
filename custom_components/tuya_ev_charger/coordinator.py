@@ -17,6 +17,7 @@ from .const import (
     REDISCOVERY_SCAN_SECONDS,
 )
 from .discovery import async_scan_devices_by_id
+from .depow_codes import state_from_work_code
 from .tuya_ev_charger import PILOT_NO_VEHICLE_MIN_V, EVMetrics, TuyaEVChargerClient
 
 LOGGER = logging.getLogger(__name__)
@@ -75,6 +76,11 @@ class TuyaEVChargerDataUpdateCoordinator(DataUpdateCoordinator[EVMetrics]):
         self._last_auto_write = float("-inf")
         self._unplugged_polls = 0
         self._last_work_state = "UNKNOWN"
+        # When the live readings last changed. Without the Tuya cloud holding
+        # a connection, the module may serve cached DP 102 values for minutes
+        # (upstream #35, #118): every poll then returns the same numbers.
+        self._readings_fingerprint: tuple | None = None
+        self._readings_changed_at: float | None = None
 
     def restore_autostart_lock(self, locked: bool) -> None:
         """Set the lock from the restored switch state, without touching the charger."""
@@ -140,10 +146,30 @@ class TuyaEVChargerDataUpdateCoordinator(DataUpdateCoordinator[EVMetrics]):
     async def _async_update_data(self) -> EVMetrics:
         metrics = await self._async_poll()
         if metrics is not None:
+            self._note_readings(metrics)
             return await self._async_enforce_autostart_lock(metrics)
         raise UpdateFailed(
             f"Charger unreachable at {self.client.host} (no telemetry received)."
         )
+
+    @property
+    def readings_unchanged_s(self) -> int | None:
+        """Seconds since voltage, current, temperature or session counters moved."""
+        if self._readings_changed_at is None:
+            return None
+        return round(monotonic() - self._readings_changed_at)
+
+    def _note_readings(self, metrics: EVMetrics) -> None:
+        fingerprint = (
+            metrics.voltage_l1,
+            metrics.current_l1,
+            metrics.temperature,
+            metrics.session_energy_kwh,
+            metrics.session_duration_s,
+        )
+        if fingerprint != self._readings_fingerprint:
+            self._readings_fingerprint = fingerprint
+            self._readings_changed_at = monotonic()
 
     async def _async_enforce_autostart_lock(self, metrics: EVMetrics) -> EVMetrics:
         """Keep the charger parked in scheduled mode while the lock is on."""
@@ -345,10 +371,14 @@ def _hhmm(moment: datetime) -> str:
 def _no_vehicle(metrics: EVMetrics, state: str) -> bool:
     """Whether no car is connected.
 
-    The control-pilot voltage (DP 106 "cp") says so directly. DP 109 SLEEP is
-    only a fallback: this charger freezes it on SLEEP once its display goes
-    dark, even with a car plugged in and charging.
+    The control-pilot voltage (DP 106 "cp") says so directly. Without it, DP 101
+    (101 = sleep, per DEPOW's codes). DP 109 SLEEP is only the last resort:
+    this charger freezes it on SLEEP once its display goes dark, even with a
+    car plugged in and charging.
     """
     if metrics.pilot_voltage is not None:
         return metrics.pilot_voltage >= PILOT_NO_VEHICLE_MIN_V
+    code_state = state_from_work_code(metrics.work_state)
+    if code_state is not None:
+        return code_state == "SLEEP"
     return state == "SLEEP"

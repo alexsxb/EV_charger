@@ -53,11 +53,38 @@ Notes:
 - `time`: schedule start / end
 - `sensor`: voltage, current and power (L1), temperature, status, work state,
   session duration / energy, last session duration / energy, plus diagnostics
-  (countdown, self-test, alarm, available currents, product variant)
+  (countdown, self-test, alarm, available currents, product variant, readings
+  unchanged for)
 - `button`: reboot charger
 
 L1 current and power read 0 whenever the charger is not charging (some
-firmwares keep echoing the last value); voltage stays live.
+firmwares keep echoing the last value); voltage stays live. Power is computed
+as voltage x current.
+
+### Where status and alarms come from
+
+The status follows DP 101, whose codes DEPOW documents (shared in
+lachand/EV_charger discussion #113): 101 sleep, 200 plugged in, 201 charge
+finished, 202 charge scheduled (what the auto-start lock shows while a car
+waits), 204 paused, 300 charging. DP 109, the state string, is only used when
+DP 101 carries no known code - on firmware 1.9.7 it freezes (on SLEEP once the
+display goes dark, on WAIT under the auto-start lock). `sensor.work_state_debug`
+still shows the raw DP 109 value.
+
+Codes 400-507 on DP 101 (and the alarm DP 104, when reported) are protection
+alarms: `sensor.alarm` carries `code` and `reason` (e.g. 400
+`overcurrent_protection`, 501 `leakage_current_protection`, 502 `relay_fault`)
+and keeps the last one (`last_alarm`, `last_code`, `last_reason`,
+`last_alarm_seen_at`) after it clears, until Home Assistant restarts.
+
+`sensor.readings_unchanged_for` counts the seconds since voltage, current,
+temperature or the session counters last changed. When the charger cannot
+reach the Tuya cloud, its module may serve cached values; a long value while
+not charging shows that.
+
+The reboot button writes DP 142. DEPOW's file labels 142 "restore factory
+settings" (and 141 "restart"), but on firmware 1.9.7 pressing it was seen to
+reboot the charger and keep the pairing (lachand/EV_charger). Use it sparingly.
 
 ## Auto-start lock
 

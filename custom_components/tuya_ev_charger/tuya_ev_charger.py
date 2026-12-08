@@ -34,15 +34,9 @@ from .const import (
     DP_WORK_STATE,
     DP_WORK_STATE_DEBUG,
 )
+from .depow_codes import alarm_code, alarm_reason, protection_alarm, state_from_work_code
 
 LOGGER = logging.getLogger(__name__)
-# DP 101 reads 300 while charging (200 ready, 202 waiting, 204 paused). DP 109
-# does not reliably follow it: once the display goes dark the charger freezes
-# it on SLEEP - for hours, through a whole charge (upstream #57) - and with the
-# auto-start lock (scheduled mode) it stays on WAIT through a charge started on
-# request. DP 101 keeps tracking the real state, so 300 means charging whatever
-# DP 109 says.
-WORK_STATE_CODE_CHARGING = 300
 # DP 106 "cp": the IEC 61851 control-pilot voltage. 12 V = no vehicle (A),
 # 9 V = vehicle connected (B), 6 V = charging (C).
 PILOT_NO_VEHICLE_MIN_V = 11.0
@@ -169,6 +163,8 @@ class EVMetrics:
     downcounter: int | None
     selftest: str | None
     alarm: str | None
+    alarm_code: int | None
+    alarm_reason: str | None
     adjust_current_options: tuple[int, ...] | None
     product_variant: int | None
     charger_info: dict[str, Any]
@@ -330,8 +326,15 @@ class TuyaEVChargerClient:
             reported = await self._async_get_dps_payload()
         if reported is None:
             return None
-        self._known_dps.update(reported)
+        # Alarm and self-test only mean something while the charger reports
+        # them: those two are taken from this read alone, never remembered.
+        transient = (self._dp.alarm, self._dp.selftest)
+        self._known_dps.update({k: v for k, v in reported.items() if k not in transient})
         dps = dict(self._known_dps)
+        for dp_id in transient:
+            dps.pop(dp_id, None)
+            if dp_id in reported:
+                dps[dp_id] = reported[dp_id]
 
         metrics_dict = _parse_json_object(dps.get(self._dp.metrics, "{}"))
         charger_info = _parse_json_object(dps.get(self._dp.charger_info, "{}"))
@@ -348,9 +351,11 @@ class TuyaEVChargerClient:
         work_state_debug = work_state_debug.strip().upper()
         work_state = _coerce_optional_int(dps.get(self._dp.work_state))
         # DP 109 can lag or freeze (SLEEP with the display dark, WAIT under the
-        # auto-start lock) while DP 101 says charging. DP 101 moves off 300 as
-        # soon as a charge pauses or ends, so it is safe to trust on its own.
-        charging_by_code = work_state == WORK_STATE_CODE_CHARGING
+        # auto-start lock) while DP 101 tracks the real state, with codes DEPOW
+        # documents (depow_codes.py). So DP 101 decides whenever its code is in
+        # that table; DP 109 only when it is not.
+        code_state = state_from_work_code(work_state)
+        effective_state = code_state or work_state_debug
 
         do_charge = _coerce_optional_bool(dps.get(self._dp.do_charge))
 
@@ -360,7 +365,15 @@ class TuyaEVChargerClient:
         # current/power while actually charging. Voltage stays live: the AC line
         # is still there. A model that reports DP 140 counts as charging when it
         # says so, even if its DP 109 string is not one we map.
-        charging = work_state_debug == "WORKING" or do_charge is True or charging_by_code
+        if code_state is not None:
+            charging = code_state == "WORKING"
+        else:
+            charging = work_state_debug == "WORKING" or do_charge is True
+        # A protection code on DP 101 (400-507) is an alarm even without DP 104.
+        alarm = _coerce_optional_json_text(dps.get(self._dp.alarm)) or protection_alarm(
+            work_state
+        )
+        code = alarm_code(alarm)
         l1_data = metrics_dict.get("L1", [0, 0, 0])
         if not isinstance(l1_data, list) or len(l1_data) < 3:
             l1_data = [0, 0, 0]
@@ -376,9 +389,7 @@ class TuyaEVChargerClient:
             temperature=_coerce_float(metrics_dict.get("t", 0)) / 10.0,
             work_state=work_state,
             work_state_debug=work_state_debug,
-            status=(
-                STATUS_MAP["WORKING"] if charging_by_code else STATUS_MAP.get(work_state_debug)
-            ),
+            status=STATUS_MAP.get(effective_state),
             charging=charging,
             do_charge=do_charge,
             current_target=_coerce_optional_int(dps.get(self._dp.current_target)),
@@ -386,7 +397,9 @@ class TuyaEVChargerClient:
             nfc_enabled=_coerce_optional_bool(dps.get(self._dp.nfc_cfg)),
             downcounter=_coerce_optional_int(dps.get(self._dp.downcounter)),
             selftest=_coerce_optional_text(dps.get(self._dp.selftest)),
-            alarm=_coerce_optional_json_text(dps.get(self._dp.alarm)),
+            alarm=alarm,
+            alarm_code=code,
+            alarm_reason=alarm_reason(code),
             adjust_current_options=_parse_int_list(dps.get(self._dp.adjust_current)),
             product_variant=_coerce_optional_int(dps.get(self._dp.product_variant)),
             charger_info=charger_info,
