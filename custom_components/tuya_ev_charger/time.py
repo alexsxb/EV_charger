@@ -57,7 +57,7 @@ class TuyaEVChargerScheduleStartTime(TuyaEVChargerScheduleEntity, TimeEntity):
             card_role=CARD_ROLE_SCHEDULE_START,
             card_index=CARD_ROLE_INDEX[CARD_ROLE_SCHEDULE_START],
         )
-        self._attr_unique_id = f"{runtime_data.client.device_id}_schedule_start"
+        self._attr_unique_id = f"{runtime_data.identity}_schedule_start"
 
     @property
     def native_value(self) -> time | None:
@@ -84,7 +84,7 @@ class TuyaEVChargerScheduleEndTime(TuyaEVChargerScheduleEntity, TimeEntity):
             card_role=CARD_ROLE_SCHEDULE_END,
             card_index=CARD_ROLE_INDEX[CARD_ROLE_SCHEDULE_END],
         )
-        self._attr_unique_id = f"{runtime_data.client.device_id}_schedule_end"
+        self._attr_unique_id = f"{runtime_data.identity}_schedule_end"
 
     @property
     def native_value(self) -> time | None:

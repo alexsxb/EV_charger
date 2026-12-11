@@ -45,6 +45,10 @@ CARD_ROLE_INDEX: dict[str, int] = {
 CONF_CHARGER_PROFILE = "charger_profile"
 CONF_CHARGER_PROFILE_JSON = "charger_profile_json"
 CONF_DEVICE_ID = "device_id"
+# What the entities are keyed on: the device_id the entry was created with.
+# Reconfigure can swap in a replacement charger's device_id without it, so
+# entity ids, history and automations survive a warranty swap.
+CONF_IDENTITY = "identity"
 CONF_LOCAL_KEY = "local_key"
 CONF_MAC = "mac"
 CONF_PROTOCOL_VERSION = "protocol_version"

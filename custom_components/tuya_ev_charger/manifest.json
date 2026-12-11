@@ -17,7 +17,7 @@
     "tinytuya"
   ],
   "requirements": [
-    "tinytuya>=1.20.0"
+    "tinytuya>=1.21.1"
   ],
   "version": "1.1.0"
 }

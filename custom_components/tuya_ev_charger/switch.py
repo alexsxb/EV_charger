@@ -54,7 +54,7 @@ class TuyaEVChargerChargeSessionSwitch(TuyaEVChargerEntity, SwitchEntity):
             card_role=CARD_ROLE_CHARGE_SESSION,
             card_index=CARD_ROLE_INDEX[CARD_ROLE_CHARGE_SESSION],
         )
-        self._attr_unique_id = f"{runtime_data.client.device_id}_charge_session"
+        self._attr_unique_id = f"{runtime_data.identity}_charge_session"
         self._pending_charge: bool | None = None
         self._pending_since: float = 0.0
 
@@ -109,7 +109,7 @@ class TuyaEVChargerNfcSwitch(TuyaEVChargerEntity, SwitchEntity):
 
     def __init__(self, entry: ConfigEntry, runtime_data: TuyaEVChargerRuntimeData) -> None:
         super().__init__(entry=entry, runtime_data=runtime_data)
-        self._attr_unique_id = f"{runtime_data.client.device_id}_nfc_enabled"
+        self._attr_unique_id = f"{runtime_data.identity}_nfc_enabled"
 
     @property
     def is_on(self) -> bool:
@@ -140,7 +140,7 @@ class TuyaEVChargerScheduleSwitch(TuyaEVChargerScheduleEntity, SwitchEntity):
             card_role=CARD_ROLE_SCHEDULE_ENABLED,
             card_index=CARD_ROLE_INDEX[CARD_ROLE_SCHEDULE_ENABLED],
         )
-        self._attr_unique_id = f"{runtime_data.client.device_id}_schedule_enabled"
+        self._attr_unique_id = f"{runtime_data.identity}_schedule_enabled"
 
     @property
     def is_on(self) -> bool:
@@ -178,7 +178,7 @@ class TuyaEVChargerAutostartLockSwitch(TuyaEVChargerEntity, SwitchEntity, Restor
 
     def __init__(self, entry: ConfigEntry, runtime_data: TuyaEVChargerRuntimeData) -> None:
         super().__init__(entry=entry, runtime_data=runtime_data)
-        self._attr_unique_id = f"{runtime_data.client.device_id}_autostart_lock"
+        self._attr_unique_id = f"{runtime_data.identity}_autostart_lock"
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

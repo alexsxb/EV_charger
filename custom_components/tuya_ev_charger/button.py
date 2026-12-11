@@ -36,7 +36,7 @@ class TuyaEVChargerRebootButton(TuyaEVChargerEntity, ButtonEntity):
             card_role=CARD_ROLE_REBOOT,
             card_index=CARD_ROLE_INDEX[CARD_ROLE_REBOOT],
         )
-        self._attr_unique_id = f"{runtime_data.client.device_id}_reboot_charger"
+        self._attr_unique_id = f"{runtime_data.identity}_reboot_charger"
 
     async def async_press(self) -> None:
         success = await self._runtime_data.client.async_reboot()

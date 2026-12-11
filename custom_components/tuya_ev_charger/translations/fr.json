@@ -11,16 +11,28 @@
           "protocol_version": "Version du protocole (defaut : 3.5)",
           "charger_profile": "Profil chargeur / mapping DP"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigurer la borne",
+        "description": "Modifier l'adresse IP, l'ID de l'appareil, la cle locale ou le protocole, par exemple apres un nouvel appairage dans l'application ou un remplacement de la borne. Les entites, l'historique et les automatisations sont conserves. L'integration continue d'interroger la borne ; si la verification echoue parce que la borne est occupee, reessayez.",
+        "data": {
+          "host": "Adresse IP locale",
+          "device_id": "ID de l'appareil",
+          "local_key": "Cle locale",
+          "protocol_version": "Version du protocole (defaut : 3.5)"
+        }
       }
     },
     "error": {
       "cannot_connect": "Impossible de joindre la borne avec ces parametres.",
       "no_devices_found": "Aucun appareil Tuya trouve sur le reseau. Saisissez les identifiants manuellement.",
-      "unknown": "Erreur inattendue."
+      "unknown": "Erreur inattendue.",
+      "device_id_in_use": "Cet ID d'appareil est deja utilise par une autre borne de cette integration."
     },
     "abort": {
       "already_configured": "Cette borne est deja configuree.",
-      "not_tuya_ev_charger": "L'appareil dont l'IP a change n'est pas une borne Tuya configuree."
+      "not_tuya_ev_charger": "L'appareil dont l'IP a change n'est pas une borne Tuya configuree.",
+      "reconfigure_successful": "Les parametres de la borne ont ete mis a jour."
     }
   },
   "options": {
@@ -100,6 +112,9 @@
       },
       "last_session_energy": {
         "name": "Energie derniere session"
+      },
+      "readings_unchanged": {
+        "name": "Mesures inchangees depuis"
       }
     },
     "number": {

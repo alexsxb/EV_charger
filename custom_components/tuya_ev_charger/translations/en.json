@@ -25,16 +25,28 @@
           "protocol_version": "Protocol version (default: 3.5)",
           "charger_profile": "Charger profile / DP mapping"
         }
+      },
+      "reconfigure": {
+        "title": "Reconfigure charger",
+        "description": "Change the IP address, device ID, local key or protocol, e.g. after re-pairing the charger in the app or replacing it. Entities, history and automations are kept. The integration keeps polling meanwhile; if the check fails because the charger is busy, try again.",
+        "data": {
+          "host": "Local IP address",
+          "device_id": "Device ID",
+          "local_key": "Local key",
+          "protocol_version": "Protocol version (default: 3.5)"
+        }
       }
     },
     "error": {
       "cannot_connect": "Unable to reach charger with these settings.",
       "no_devices_found": "No Tuya devices found on the network. Enter credentials manually.",
-      "unknown": "Unexpected error."
+      "unknown": "Unexpected error.",
+      "device_id_in_use": "This device ID is already used by another charger of this integration."
     },
     "abort": {
       "already_configured": "This charger is already configured.",
-      "not_tuya_ev_charger": "The device that changed IP is not a configured Tuya charger."
+      "not_tuya_ev_charger": "The device that changed IP is not a configured Tuya charger.",
+      "reconfigure_successful": "The charger settings were updated."
     }
   },
   "options": {
@@ -114,6 +126,9 @@
       },
       "last_session_energy": {
         "name": "Last session energy"
+      },
+      "readings_unchanged": {
+        "name": "Readings unchanged for"
       }
     },
     "number": {

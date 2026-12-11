@@ -34,7 +34,7 @@ class TuyaEVChargerCurrentPresetSelect(TuyaEVChargerEntity, SelectEntity):
 
     def __init__(self, entry: ConfigEntry, runtime_data: TuyaEVChargerRuntimeData) -> None:
         super().__init__(entry=entry, runtime_data=runtime_data)
-        self._attr_unique_id = f"{runtime_data.client.device_id}_charge_current_preset"
+        self._attr_unique_id = f"{runtime_data.identity}_charge_current_preset"
 
     @property
     def options(self) -> list[str]:

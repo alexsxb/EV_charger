@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -18,9 +19,10 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import TuyaEVChargerRuntimeData
 from .const import (
@@ -199,12 +201,14 @@ async def async_setup_entry(
 ) -> None:
     _ = hass
     runtime_data: TuyaEVChargerRuntimeData = entry.runtime_data
-    async_add_entities(
-        [
-            TuyaEVChargerSensor(entry, runtime_data, description)
-            for description in SENSOR_DESCRIPTIONS
-        ]
-    )
+    entities: list[SensorEntity] = [
+        (TuyaEVChargerAlarmSensor if description.key == "alarm" else TuyaEVChargerSensor)(
+            entry, runtime_data, description
+        )
+        for description in SENSOR_DESCRIPTIONS
+    ]
+    entities.append(TuyaEVChargerReadingsUnchangedSensor(entry, runtime_data))
+    async_add_entities(entities)
 
 
 class TuyaEVChargerSensor(TuyaEVChargerEntity, SensorEntity):
@@ -225,7 +229,7 @@ class TuyaEVChargerSensor(TuyaEVChargerEntity, SensorEntity):
             card_index=card_index,
         )
         self.entity_description = description
-        self._attr_unique_id = f"{runtime_data.client.device_id}_{description.key}"
+        self._attr_unique_id = f"{runtime_data.identity}_{description.key}"
 
     @property
     def native_value(self) -> float | int | str | None:
@@ -233,3 +237,61 @@ class TuyaEVChargerSensor(TuyaEVChargerEntity, SensorEntity):
         if data is None:
             return None
         return self.entity_description.value_fn(data)
+
+
+class TuyaEVChargerAlarmSensor(TuyaEVChargerSensor):
+    """The active alarm, with its code and reason, and the last one seen.
+
+    The charger reports an alarm only while it is active (DP 104, or a
+    protection code on DP 101), so the last one is kept here for after it
+    clears. Held in memory: a restart forgets it.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._last: dict[str, Any] = {}
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        data = self.coordinator.data
+        if data is not None and data.alarm:
+            self._last = {
+                "last_alarm": data.alarm,
+                "last_code": data.alarm_code,
+                "last_reason": data.alarm_reason,
+                "last_alarm_seen_at": dt_util.now().isoformat(),
+            }
+        super()._handle_coordinator_update()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data
+        return {
+            **(self._attr_extra_state_attributes or {}),
+            "code": data.alarm_code if data is not None else None,
+            "reason": data.alarm_reason if data is not None else None,
+            **self._last,
+        }
+
+
+class TuyaEVChargerReadingsUnchangedSensor(TuyaEVChargerEntity, SensorEntity):
+    """Seconds since the live readings last changed.
+
+    Long while not charging means the module serves cached values - which is
+    what happens when the charger cannot reach the Tuya cloud.
+    """
+
+    _attr_translation_key = "readings_unchanged"
+    _attr_icon = "mdi:timer-alert-outline"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: ConfigEntry, runtime_data: TuyaEVChargerRuntimeData) -> None:
+        super().__init__(entry=entry, runtime_data=runtime_data)
+        self._attr_unique_id = f"{runtime_data.identity}_readings_unchanged"
+
+    @property
+    def native_value(self) -> int | None:
+        return self.coordinator.readings_unchanged_s
