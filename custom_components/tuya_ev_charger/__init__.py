@@ -16,6 +16,7 @@ from .const import (
     CONF_CHARGER_PROFILE,
     CONF_CHARGER_PROFILE_JSON,
     CONF_DEVICE_ID,
+    CONF_IDENTITY,
     CONF_LOCAL_KEY,
     CONF_MAC,
     CONF_PROTOCOL_VERSION,
@@ -37,6 +38,13 @@ LOGGER = logging.getLogger(__name__)
 class TuyaEVChargerRuntimeData:
     client: TuyaEVChargerClient
     coordinator: TuyaEVChargerDataUpdateCoordinator
+    # Stable key for entity unique ids and the device registry (see CONF_IDENTITY).
+    identity: str
+
+
+def entry_identity(entry: ConfigEntry) -> str:
+    """The id the entities are keyed on: saved by Reconfigure, else today's device_id."""
+    return str(entry.data.get(CONF_IDENTITY) or entry.data[CONF_DEVICE_ID])
 
 
 def _scan_interval_seconds(entry: ConfigEntry) -> int:
@@ -103,7 +111,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Done before the update listener is registered so it does not trigger a reload.
     await _async_reconcile_network_info(hass, entry, coordinator)
 
-    runtime_data = TuyaEVChargerRuntimeData(client=client, coordinator=coordinator)
+    runtime_data = TuyaEVChargerRuntimeData(
+        client=client,
+        coordinator=coordinator,
+        identity=entry_identity(entry),
+    )
     entry.runtime_data = runtime_data
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 

@@ -45,6 +45,21 @@ Notes:
 - `charger_profile` (`depow_v2`, `generic_v1` or `custom_json`)
 - `charger_profile_json` (optional, custom DP mapping)
 
+## Changing IP, local key or charger (Reconfigure)
+
+**Settings → Devices & services → Tuya EV Charger Local → ⋮ → Reconfigure**
+changes the IP address, device ID, local key or protocol version without
+deleting the integration - e.g. after re-pairing the charger in the app (which
+gives it a new local key) or after a warranty swap. Entity ids, history, energy
+statistics and automations are kept: the entities stay keyed on the device ID
+the integration was first set up with. With a new device ID the stored MAC is
+dropped and learned again from the next discovery. A device ID that another
+charger of this integration already uses is refused.
+
+The new settings are checked against the charger before they are saved. The
+charger accepts one local connection at a time, so if the check fails while the
+integration is polling, try again.
+
 ## Exposed entities
 
 - `switch`: charging session, NFC, scheduled charging, auto-start lock
@@ -114,6 +129,26 @@ in starts charging.
 
 Available in the automation editor: `charge_started`, `charge_complete`,
 `fault`, `plugged_in`, `unplugged_while_charging`.
+
+## Tools
+
+`tools/capture_dps.py` records the charger's data points over time and prints
+what changed and when (ported from lachand/EV_charger). Run it on a machine in
+the charger's network with the integration disabled (one local connection at a
+time), with `pip install tinytuya`:
+
+```bash
+read -rs TUYA_LOCAL_KEY && export TUYA_LOCAL_KEY   # paste the key, Enter
+python3 tools/capture_dps.py --device-id <device_id> --host <ip> \
+    --duration 600 --out capture.jsonl
+```
+
+Start/stop a charge, change the current or unplug while it runs, and note the
+time. Optional experiments for values that look frozen: `--updatedps`,
+`--write-188`, `--write-188-every SECONDS`, `--write-150-same-every SECONDS`
+(see `--help`). The key is never printed or written to the output file.
+
+`tools/tuya_autodetect_test.py` tests the network discovery.
 
 ## Notes
 

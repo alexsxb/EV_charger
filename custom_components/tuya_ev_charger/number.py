@@ -50,7 +50,7 @@ class TuyaEVChargerCurrentNumber(TuyaEVChargerEntity, NumberEntity):
             card_role=CARD_ROLE_CHARGE_CURRENT,
             card_index=CARD_ROLE_INDEX[CARD_ROLE_CHARGE_CURRENT],
         )
-        self._attr_unique_id = f"{runtime_data.client.device_id}_charge_current"
+        self._attr_unique_id = f"{runtime_data.identity}_charge_current"
 
     @property
     def native_value(self) -> float | None:

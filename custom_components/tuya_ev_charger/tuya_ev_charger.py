@@ -47,6 +47,9 @@ PILOT_NO_VEHICLE_MIN_V = 11.0
 # for DP 140 was working around poll/command races and bare ACKs read as
 # rejections, both fixed in _async_send_command.
 COMMAND_VERIFY_RETRIES = 8
+# A write that is acknowledged but not reflected is sent once more before it
+# is reported as failed (upstream #118).
+COMMAND_WRITE_ATTEMPTS = 2
 COMMAND_VERIFY_DELAY_S = 1.0
 # tinytuya's defaults (5 retries, 5 s apart) let one failed read block for
 # ~35 s, and every poll and command waits on the I/O lock meanwhile. Fail fast
@@ -452,33 +455,45 @@ class TuyaEVChargerClient:
         verification, which tolerates a charger that never echoes the DP.
         """
         async with self._io_lock:
-            device = self._get_device()
-            try:
-                response: Any = await self._async_in_thread(device.set_value, dp_id, value)
-            except TimeoutError:
-                # The write may still have reached the charger; let the
-                # read-back decide.
-                response = None
+            for attempt in range(COMMAND_WRITE_ATTEMPTS):
+                device = self._get_device()
+                try:
+                    response: Any = await self._async_in_thread(device.set_value, dp_id, value)
+                except TimeoutError:
+                    # The write may still have reached the charger; let the
+                    # read-back decide.
+                    response = None
 
-            if isinstance(response, dict) and "Error" in response:
-                LOGGER.warning("Command to DP %s failed: %s", dp_id, response["Error"])
-                return False
+                if isinstance(response, dict) and "Error" in response:
+                    LOGGER.warning("Command to DP %s failed: %s", dp_id, response["Error"])
+                    return False
 
-            if response is None:
-                LOGGER.debug(
-                    "DP %s: charger acknowledged without echoing it back; verifying by read-back.",
-                    dp_id,
+                if response is None:
+                    LOGGER.debug(
+                        "DP %s: charger acknowledged without echoing it back; "
+                        "verifying by read-back.",
+                        dp_id,
+                    )
+
+                if not verify:
+                    return True
+
+                verdict = await self._async_verify_command(
+                    dp_id, value, retries=retries, delay_s=delay_s
                 )
+                if verdict is not False:
+                    # True (echoed match) or None (this charger never reports the DP).
+                    return True
 
-            if not verify:
-                return True
-
-            verdict = await self._async_verify_command(
-                dp_id, value, retries=retries, delay_s=delay_s
-            )
-            if verdict is not False:
-                # True (echoed match) or None (this charger never reports the DP).
-                return True
+                if attempt + 1 < COMMAND_WRITE_ATTEMPTS:
+                    # A charger asleep for hours acknowledges the first write,
+                    # wakes up and drops the value; the same write sent again is
+                    # applied (upstream #118). A write sets an absolute value, so
+                    # sending it twice does no harm - it only beeps once more.
+                    LOGGER.debug(
+                        "DP %s was acknowledged but not reflected; sending it once more.",
+                        dp_id,
+                    )
 
         LOGGER.warning("Command accepted but not reflected in status for DP %s.", dp_id)
         return False

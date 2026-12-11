@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Record a charger's data points over time, to see what changes and when.
+
+Ported from lachand/EV_charger (tools/capture_dps.py, MIT licence,
+Copyright (c) 2026 Valentin Lachand); the only change is that the local key
+can come from the TUYA_LOCAL_KEY environment variable.
+
+Run it ON A MACHINE ON THE SAME NETWORK as the charger, with the integration
+stopped (the charger accepts one local connection at a time, so Home Assistant,
+the Tuya app and this script cannot hold it together).
+
+It does a plain ``status()`` read every ``--interval`` seconds, prints the DPs
+that changed since the previous read, and ends with a summary of how often each
+DP changed. That answers two questions that dumps taken once cannot:
+
+- which DP moves when you start/stop a charge, change the current, unplug (do
+  those actions while it runs, and note the time);
+- whether the charger refreshes its values at all (a DP that never changes while
+  a charge is running is frozen at the module: #35, #118).
+
+Usage:
+    python3 tools/capture_dps.py --device-id bfXXXXXXXXXXXXXXXXXXXX \\
+        --host 192.168.1.50 --local-key YOUR_KEY --version 3.5 \\
+        --duration 600 --out capture.jsonl
+
+The key can instead come from the environment, which keeps it out of the shell
+history and needs no escaping of characters like "!":
+
+    read -rs TUYA_LOCAL_KEY && export TUYA_LOCAL_KEY   # paste the key, Enter
+    python3 tools/capture_dps.py --device-id ... --host ... --duration 600
+
+Two optional experiments, for a charger whose values look frozen while it is idle (#35,
+#118). Run them with no car charging, and compare with a run without them:
+
+    --updatedps   before every read, ask the module to refresh DP 102, 106 and 109
+                  (tinytuya's ``updatedps``). If DP 102 then changes where it did not
+                  before, the module can be made to refresh on demand.
+    --write-188   once, after the first read, write DP 188 = true, which tuya-local
+                  documents as a "Refresh" button. Only some firmwares report DP 188.
+
+A write may also wake the charger's controller, which then reports its values once
+(#118). Two more experiments repeat a harmless write, to see whether the refresh happens
+every time and not by chance. Both end with "N refreshes sent, M followed by a change":
+
+    --write-188-every SECONDS         write DP 188 = true every SECONDS (try 120)
+    --write-150-same-every SECONDS    write the current setpoint (DP 150) back with its own
+                                      value every SECONDS: it changes nothing, but it is a
+                                      real write, so use it with no car charging
+
+Each is marked in the output ("refresh sent"). They change nothing on the charger
+beyond asking for fresh values; nothing else is written.
+
+The local key is never printed or written. ``capture.jsonl`` holds one JSON
+object per read (time and DPs) and is safe to attach to an issue, although it
+does contain the device id if a DP carries it (check before posting).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections import Counter
+from typing import Any
+
+
+def _read(device: Any) -> dict[str, Any] | None:
+    payload = device.status()
+    if not isinstance(payload, dict) or "Error" in payload:
+        print(f"  read failed: {payload.get('Error') if isinstance(payload, dict) else payload}")
+        return None
+    dps = payload.get("dps")
+    return dps if isinstance(dps, dict) else None
+
+
+REFRESH_DPS = (102, 106, 109)
+REFRESH_WRITE_DP = "188"
+SETPOINT_DP = "150"
+
+
+def send_updatedps(device: Any) -> bool:
+    """Ask the module to refresh its cached DPs. True when the request was sent."""
+    try:
+        device.updatedps(list(REFRESH_DPS))
+    except Exception as err:  # an experiment: report, never abort the capture
+        print(f"  updatedps failed: {err}")
+        return False
+    return True
+
+
+def write_refresh_dp(device: Any) -> bool:
+    """Write DP 188 = true (the "Refresh" button of tuya-local). True when sent."""
+    try:
+        payload = device.set_value(REFRESH_WRITE_DP, True)
+    except Exception as err:  # an experiment: report, never abort the capture
+        print(f"  DP {REFRESH_WRITE_DP} write failed: {err}")
+        return False
+    if isinstance(payload, dict) and "Error" in payload:
+        print(f"  DP {REFRESH_WRITE_DP} write failed: {payload['Error']}")
+        return False
+    return True
+
+
+def write_setpoint_back(device: Any, dps: dict[str, Any]) -> bool:
+    """Write the current setpoint (DP 150) back with its own value. True when sent.
+
+    A real write that changes nothing: it tells whether any write makes the module report
+    its values, without touching the charger's behaviour.
+    """
+    value = dps.get(SETPOINT_DP)
+    if not isinstance(value, int) or isinstance(value, bool):
+        print(f"  DP {SETPOINT_DP} is not in the read: nothing to write back")
+        return False
+    try:
+        payload = device.set_value(SETPOINT_DP, value)
+    except Exception as err:  # an experiment: report, never abort the capture
+        print(f"  DP {SETPOINT_DP} write failed: {err}")
+        return False
+    if isinstance(payload, dict) and "Error" in payload:
+        print(f"  DP {SETPOINT_DP} write failed: {payload['Error']}")
+        return False
+    return True
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--device-id", required=True)
+    parser.add_argument("--host", required=True)
+    parser.add_argument(
+        "--local-key",
+        default=os.environ.get("TUYA_LOCAL_KEY"),
+        help="the charger's local key (default: the TUYA_LOCAL_KEY environment variable)",
+    )
+    parser.add_argument("--version", default="3.5")
+    parser.add_argument("--interval", type=float, default=15.0, help="seconds between reads")
+    parser.add_argument("--duration", type=float, default=600.0, help="total seconds to record")
+    parser.add_argument("--out", help="write one JSON line per read to this file")
+    parser.add_argument(
+        "--updatedps",
+        action="store_true",
+        help="before every read, ask the module to refresh DP 102, 106 and 109 (experiment)",
+    )
+    parser.add_argument(
+        "--write-188",
+        action="store_true",
+        help="once, after the first read, write DP 188 = true, the Refresh button (experiment)",
+    )
+    parser.add_argument(
+        "--write-188-every",
+        type=float,
+        metavar="SECONDS",
+        help="write DP 188 = true every SECONDS (experiment)",
+    )
+    parser.add_argument(
+        "--write-150-same-every",
+        type=float,
+        metavar="SECONDS",
+        help="write the current setpoint back with its own value every SECONDS (experiment)",
+    )
+    args = parser.parse_args()
+    if not args.local_key:
+        parser.error("--local-key or the TUYA_LOCAL_KEY environment variable is required")
+
+    try:
+        import tinytuya
+    except ImportError:
+        print("tinytuya is not installed: pip install tinytuya", file=sys.stderr)
+        return 2
+
+    device = tinytuya.Device(
+        dev_id=args.device_id,
+        address=args.host,
+        local_key=args.local_key,
+        version=float(args.version),
+    )
+    device.set_socketTimeout(5)
+    device.set_socketRetryLimit(1)
+
+    out = open(args.out, "w", encoding="utf-8") if args.out else None  # noqa: SIM115
+    changes: Counter[str] = Counter()
+    seen: set[str] = set()
+    previous: dict[str, Any] | None = None
+    reads = 0
+    wrote_188 = False
+    next_188 = next_150 = 0.0  # monotonic time of the next repeated write
+    refreshes = followed = 0
+    awaiting_change = False  # a refresh was sent and no read has moved since
+    deadline = time.monotonic() + args.duration
+    try:
+        while time.monotonic() < deadline:
+            now = time.strftime("%H:%M:%S")
+            if args.updatedps and send_updatedps(device):
+                print(f"{now}  refresh sent (updatedps {list(REFRESH_DPS)})")
+            dps = _read(device)
+            if dps is not None:
+                reads += 1
+                seen.update(dps)
+                if out is not None:
+                    out.write(json.dumps({"time": now, "dps": dps}) + "\n")
+                    out.flush()
+                if previous is None:
+                    print(f"{now}  first read: {json.dumps(dps, sort_keys=True)}")
+                else:
+                    moved = {
+                        k: (previous.get(k), v) for k, v in dps.items() if previous.get(k) != v
+                    }
+                    for key in moved:
+                        changes[key] += 1
+                    if awaiting_change and any(key in map(str, REFRESH_DPS) for key in moved):
+                        followed += 1
+                        awaiting_change = False
+                    print(f"{now}  changed: {moved}" if moved else f"{now}  no change")
+                previous = dps
+                if args.write_188 and not wrote_188 and write_refresh_dp(device):
+                    wrote_188 = True
+                    print(f"{now}  refresh sent (DP {REFRESH_WRITE_DP} = true)")
+                clock = time.monotonic()
+                if args.write_188_every and clock >= next_188:
+                    next_188 = clock + args.write_188_every
+                    if write_refresh_dp(device):
+                        refreshes += 1
+                        awaiting_change = True
+                        print(f"{now}  refresh sent (DP {REFRESH_WRITE_DP} = true)")
+                if args.write_150_same_every and clock >= next_150:
+                    next_150 = clock + args.write_150_same_every
+                    if write_setpoint_back(device, dps):
+                        refreshes += 1
+                        awaiting_change = True
+                        print(f"{now}  refresh sent (DP {SETPOINT_DP} written back)")
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print("stopped")
+    finally:
+        if out is not None:
+            out.close()
+        device.close()
+
+    print(f"\n{reads} successful reads. Times each DP changed:")
+    for key in sorted(seen, key=lambda k: (len(k), k)):
+        print(f"  DP {key}: {changes[key]}")
+    if refreshes:
+        print(f"{refreshes} refreshes sent, {followed} followed by a change in DP 102, 106 or 109.")
+    return 0 if reads else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

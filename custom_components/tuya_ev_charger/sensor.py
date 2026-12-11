@@ -229,7 +229,7 @@ class TuyaEVChargerSensor(TuyaEVChargerEntity, SensorEntity):
             card_index=card_index,
         )
         self.entity_description = description
-        self._attr_unique_id = f"{runtime_data.client.device_id}_{description.key}"
+        self._attr_unique_id = f"{runtime_data.identity}_{description.key}"
 
     @property
     def native_value(self) -> float | int | str | None:
@@ -290,7 +290,7 @@ class TuyaEVChargerReadingsUnchangedSensor(TuyaEVChargerEntity, SensorEntity):
 
     def __init__(self, entry: ConfigEntry, runtime_data: TuyaEVChargerRuntimeData) -> None:
         super().__init__(entry=entry, runtime_data=runtime_data)
-        self._attr_unique_id = f"{runtime_data.client.device_id}_readings_unchanged"
+        self._attr_unique_id = f"{runtime_data.identity}_readings_unchanged"
 
     @property
     def native_value(self) -> int | None:

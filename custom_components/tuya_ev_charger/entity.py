@@ -66,7 +66,7 @@ class TuyaEVChargerEntity(CoordinatorEntity[TuyaEVChargerDataUpdateCoordinator])
         hw_version = str(data.product_variant) if data and data.product_variant is not None else None
 
         device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._runtime_data.client.device_id)},
+            identifiers={(DOMAIN, self._runtime_data.identity)},
             name=self._entry.title,
             manufacturer=manufacturer,
             model=model,

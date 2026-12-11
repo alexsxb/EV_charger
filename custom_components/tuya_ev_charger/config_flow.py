@@ -18,6 +18,7 @@ from .const import (
     CONF_CHARGER_PROFILE,
     CONF_CHARGER_PROFILE_JSON,
     CONF_DEVICE_ID,
+    CONF_IDENTITY,
     CONF_LOCAL_KEY,
     CONF_MAC,
     CONF_PROTOCOL_VERSION,
@@ -62,6 +63,20 @@ def _build_credentials_schema(
                 CONF_CHARGER_PROFILE,
                 default=prefill.get(CONF_CHARGER_PROFILE, DEFAULT_CHARGER_PROFILE),
             ): vol.In(CHARGER_PROFILES),
+        }
+    )
+
+
+def _build_reconfigure_schema(data: Mapping[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_HOST, default=data.get(CONF_HOST, "")): str,
+            vol.Required(CONF_DEVICE_ID, default=data.get(CONF_DEVICE_ID, "")): str,
+            vol.Required(CONF_LOCAL_KEY, default=data.get(CONF_LOCAL_KEY, "")): str,
+            vol.Required(
+                CONF_PROTOCOL_VERSION,
+                default=data.get(CONF_PROTOCOL_VERSION, DEFAULT_PROTOCOL_VERSION),
+            ): vol.In(SUPPORTED_PROTOCOL_VERSIONS),
         }
     )
 
@@ -205,6 +220,56 @@ class TuyaEVChargerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="credentials",
             data_schema=_build_credentials_schema(user_input or self._prefill),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> FlowResult:
+        """Change host, device_id, local_key or protocol without recreating the entry.
+
+        For a new IP, a local_key that changed after re-pairing in the app, or a
+        replacement charger. The entities stay keyed on the entry's identity (the
+        device_id it was created with), so their ids, history and automations are
+        kept even when the device_id changes.
+        """
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            user_input = {key: str(value).strip() for key, value in user_input.items()}
+            new_device_id = user_input[CONF_DEVICE_ID]
+            in_use = any(
+                other.entry_id != entry.entry_id
+                and new_device_id
+                in (
+                    other.unique_id,
+                    str(other.data.get(CONF_DEVICE_ID, "")),
+                    str(other.data.get(CONF_IDENTITY, "")),
+                )
+                for other in self._async_current_entries(include_ignore=False)
+            )
+            if in_use:
+                errors["base"] = "device_id_in_use"
+            else:
+                data = {**entry.data, **user_input}
+                try:
+                    await _async_validate_input(self.hass, data)
+                except CannotConnectError:
+                    errors["base"] = "cannot_connect"
+                except Exception:
+                    LOGGER.exception("Unexpected error while validating charger config.")
+                    errors["base"] = "unknown"
+                else:
+                    data.setdefault(CONF_IDENTITY, str(entry.data[CONF_DEVICE_ID]))
+                    if new_device_id != entry.data.get(CONF_DEVICE_ID):
+                        # Another unit: its MAC is learned again from the next discovery.
+                        data.pop(CONF_MAC, None)
+                    return self.async_update_reload_and_abort(entry, data=data)
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_build_reconfigure_schema(user_input or entry.data),
             errors=errors,
         )
 
